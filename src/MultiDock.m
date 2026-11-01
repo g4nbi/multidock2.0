@@ -1,10 +1,13 @@
-// MultiDock 2.0 - swipeable multi-page dock for Nyxian's SpringBoard (ElleKit / TweakInject).
+// MultiDock 2.0.2 - swipeable multi-page dock for Nyxian's SpringBoard (ElleKit / TweakInject).
 //
 //  * Any number of dock pages (4 icons per page), set from Tweak Settings (PreferenceLoader entry).
 //  * Pages exist even when earlier pages are not full (empty slots / gaps allowed).
 //  * Reducing the page count moves icons from removed pages back to the home screen.
-//  * Smooth paged scrolling with page dots.
+//  * Smooth paged scrolling with page dots + hard snap after decelerate / layout.
 //  * Crash guard: auto-disables if SpringBoard crashes shortly after launch.
+//
+// 2.0.2 fixes: residual offset that left only 3 icons visible on a page,
+//              tighter pitch tolerance, stronger page locking.
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
@@ -167,13 +170,25 @@ static BOOL loadPrefs(void) {
     CGFloat maxX = MAX(0, sv.contentSize.width - sv.bounds.size.width);
     CGFloat idx = sv.contentOffset.x / step;
     CGFloat page;
-    if (v.x > 0.2) page = ceil(idx - 0.02);
-    else if (v.x < -0.2) page = floor(idx + 0.02);
-    else page = round(idx);
-    // never skip more than one page per flick: smooth, predictable paging
-    CGFloat cur = round(idx);
+    // lower velocity threshold + slightly tighter rounding so pages lock more reliably
+    if (v.x > 0.12)      page = ceil(idx - 0.01);
+    else if (v.x < -0.12) page = floor(idx + 0.01);
+    else                  page = round(idx);
+    // never skip more than one page per flick
+    CGFloat cur = round(sv.contentOffset.x / step);
     page = MIN(MAX(page, cur - 1), cur + 1);
     t->x = MIN(MAX(page * step, 0), maxX);
+}
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)sv {
+    // hard-snap after momentum ends (fixes residual offset that left 3 icons visible)
+    CGFloat step = self.step;
+    if (step < 1) return;
+    CGFloat maxX = MAX(0, sv.contentSize.width - sv.bounds.size.width);
+    CGFloat nearest = round(sv.contentOffset.x / step) * step;
+    nearest = MIN(MAX(nearest, 0), maxX);
+    if (fabs(sv.contentOffset.x - nearest) > 0.5) {
+        [sv setContentOffset:CGPointMake(nearest, 0) animated:YES];
+    }
 }
 - (void)scrollViewDidScroll:(UIScrollView *)sv {
     UIPageControl *pc = self.pc;
@@ -342,8 +357,17 @@ static void nxFix(UIView *dv) {
     CGRect want = CGRectMake(0, 0, W, h);
     if (!CGRectEqualToRect(lv.frame, want)) lv.frame = want;
     if (!CGSizeEqualToSize(sv.contentSize, want.size)) sv.contentSize = want.size;
+
     CGFloat maxX = MAX(0, W - pageW);
-    if (sv.contentOffset.x > maxX + 0.5) [sv setContentOffset:CGPointMake(maxX, 0) animated:NO];
+    // hard-snap to nearest page on every layout pass (prevents the "3 icons visible" state)
+    CGFloat nearest = round(sv.contentOffset.x / MAX(step, 1.0)) * step;
+    nearest = MIN(MAX(nearest, 0), maxX);
+    if (fabs(sv.contentOffset.x - nearest) > 0.5) {
+        [sv setContentOffset:CGPointMake(nearest, 0) animated:NO];
+    } else if (sv.contentOffset.x > maxX + 0.5) {
+        [sv setContentOffset:CGPointMake(maxX, 0) animated:NO];
+    }
+
     NXDockDelegate *dl = (NXDockDelegate *)sv.delegate;
     dl.step = step;
     [lv layoutIfNeeded];
@@ -366,7 +390,8 @@ static void nxFix(UIView *dv) {
     [xs sortUsingSelector:@selector(compare:)];
     if (xs.count >= 2) {
         CGFloat pitch = [xs[1] doubleValue] - [xs[0] doubleValue];
-        if (fabs(pitch - (iconW + sp4)) > 3) {
+        CGFloat expected = iconW + sp4;
+        if (fabs(pitch - expected) > 1.5) {   // tighter tolerance
             SEL ss = NSSelectorFromString(@"setIconSpacing:");
             if ([lv respondsToSelector:ss]) {
                 CGSize cur = getSize(lv, @"iconSpacing", CGSizeMake(-123, 30.667));
@@ -393,7 +418,7 @@ static void nxFix(UIView *dv) {
             for (UIView *s in lv2.subviews)
                 if ([NSStringFromClass(s.class) isEqualToString:@"SBIconView"]) [px addObject:@(s.frame.origin.x)];
             [px sortUsingSelector:@selector(compare:)];
-            lg(@"MultiDock 2.0.1 status: fixes=%d forcedSpacing=%d", gFixCount, gForcedSpacing);
+            lg(@"MultiDock 2.0.2 status: fixes=%d forcedSpacing=%d", gFixCount, gForcedSpacing);
             lg(@"pages=%lu capacity=%lu model.max=%lu icons=%lu fixedBehavior=%ld", (unsigned long)effPages(), (unsigned long)capacity(),
                (unsigned long)getUInt(m2, @"maxNumberOfIcons"), (unsigned long)getUInt(m2, @"numberOfIcons"), (long)getInt(m2, @"fixedIconLocationBehavior"));
             lg(@"scroll frame=%@ content=%@ listFrame=%@", NSStringFromCGRect(s2.frame), NSStringFromCGSize(s2.contentSize), NSStringFromCGRect(lv2.frame));
