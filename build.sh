@@ -9,7 +9,7 @@ LIB="$OUT/pkg/Library/MobileSubstrate/DynamicLibraries/MultiDock.dylib"
 
 xcrun --sdk iphoneos clang -dynamiclib -fobjc-arc -O1 \
   -arch arm64 -arch arm64e -miphoneos-version-min=14.0 \
-  -framework Foundation -framework UIKit \
+    -framework Foundation -framework CoreGraphics -framework UIKit \
   src/MultiDock.m -o "$LIB"
 
 ldid -S "$LIB"
